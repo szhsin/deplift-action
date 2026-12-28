@@ -118,10 +118,11 @@ jobs:
         with:
           branch: chore/deplift
           title: "chore(deps): update all dependencies to latest versions"
+          # Claude's model name should match --model in the review job
           commit-message: |
             chore(deps): update all dependencies
 
-            Co-authored-by: Claude <noreply@anthropic.com>
+            Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
           committer: Zheng Song <41896553+szhsin@users.noreply.github.com>
           labels: dependencies, automated${{ needs.update.outputs.failed == 'true' && ', needs-fix' || '' }}
           draft: ${{ needs.update.outputs.failed == 'true' && 'always-true' || 'false' }}
