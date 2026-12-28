@@ -118,7 +118,10 @@ jobs:
         with:
           branch: chore/deplift
           title: "chore(deps): update all dependencies to latest versions"
-          commit-message: "chore(deps): update all dependencies"
+          commit-message: |
+            chore(deps): update all dependencies
+
+            Co-authored-by: Claude <noreply@anthropic.com>
           committer: Zheng Song <41896553+szhsin@users.noreply.github.com>
           labels: dependencies, automated${{ needs.update.outputs.failed == 'true' && ', needs-fix' || '' }}
           draft: ${{ needs.update.outputs.failed == 'true' && 'always-true' || 'false' }}
