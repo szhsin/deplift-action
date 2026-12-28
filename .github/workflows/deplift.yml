@@ -1,0 +1,242 @@
+name: Dependency update (deplift)
+
+# Reusable workflow: opens a PR with the latest dependencies, then reviews, merges and deploys it.
+# If the tests or a build fail, the PR is a draft: Claude suggests a fix and it isn't merged.
+
+on:
+  workflow_call:
+    # Claude needs one of these. If both are set, it uses the API key.
+    secrets:
+      ANTHROPIC_API_KEY:
+        description: "Key from platform.claude.com. Uses API credits."
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: "Created with `claude setup-token`. Uses the Claude plan's own usage."
+
+env:
+  GH_REPO: ${{ github.repository }}
+
+defaults:
+  run:
+    shell: bash # makes `command | tee` fail when the command fails
+
+jobs:
+  # The only job that runs the new packages, so it gets no secrets and can't write to the repo.
+  update:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      failed: ${{ contains(steps.*.outcome, 'failure') }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+
+      - name: Update dependencies
+        run: |
+          npx --yes deplift@latest \
+            --major @babel/core=7 \
+            --major @babel/preset-env=7 \
+            --major @babel/preset-react=7 \
+            --major @babel/preset-typescript=7 \
+            --major typescript=6 2>&1 | tee "$RUNNER_TEMP/deplift.log"
+
+      # A failure from here on still opens a PR, but as a draft that isn't merged.
+      - name: Test
+        id: test
+        continue-on-error: true
+        run: npm test 2>&1 | tee "$RUNNER_TEMP/test.log"
+
+      - name: Build
+        id: build
+        continue-on-error: true
+        run: npm run build 2>&1 | tee "$RUNNER_TEMP/build.log"
+
+      - name: Save the changes as a patch
+        run: git add --all && git diff --cached --binary > "$RUNNER_TEMP/update.patch"
+
+      # CI and the deploy use `npm ci`, which rejects conflicts that deplift's `npm install` allows.
+      - name: Clean install
+        id: install
+        continue-on-error: true
+        run: npm ci 2>&1 | tee "$RUNNER_TEMP/install.log"
+
+      - name: Clean install of the examples
+        id: examples
+        if: hashFiles('example*/package-lock.json')
+        continue-on-error: true
+        run: |
+          for lockfile in example*/package-lock.json; do
+            (cd "$(dirname "$lockfile")" && npm ci)
+          done 2>&1 | tee "$RUNNER_TEMP/examples.log"
+
+      - name: Build the website
+        id: website
+        if: hashFiles('website/package-lock.json')
+        continue-on-error: true
+        working-directory: website
+        run: (npm ci && npm run build) 2>&1 | tee "$RUNNER_TEMP/website.log"
+
+      - name: Save the result of each step
+        env:
+          STEPS: ${{ toJSON(steps) }}
+        run: echo "$STEPS" > "$RUNNER_TEMP/results.json"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: update
+          path: |
+            ${{ runner.temp }}/update.patch
+            ${{ runner.temp }}/results.json
+            ${{ runner.temp }}/*.log
+
+  open-pr:
+    needs: update
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      pr: ${{ steps.pr.outputs.pull-request-number }} # empty if there was nothing to update
+      commit: ${{ steps.pr.outputs.pull-request-head-sha }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: update
+          path: ${{ runner.temp }}/update
+
+      - name: Apply the patch
+        run: git apply --allow-empty "$RUNNER_TEMP/update/update.patch"
+
+      - name: Open or update the PR
+        id: pr
+        uses: peter-evans/create-pull-request@v8
+        with:
+          branch: chore/deplift
+          title: "chore(deps): update all dependencies to latest versions"
+          commit-message: "chore(deps): update all dependencies"
+          committer: Zheng Song <41896553+szhsin@users.noreply.github.com>
+          labels: dependencies, automated${{ needs.update.outputs.failed == 'true' && ', needs-fix' || '' }}
+          draft: ${{ needs.update.outputs.failed == 'true' && 'always-true' || 'false' }}
+          body: |
+            Automated dependency update by [deplift](https://github.com/szhsin/deplift).
+
+            ${{ needs.update.outputs.failed == 'true' && '⚠️ **The install, tests or a build failed.** Please fix before merging.' || 'The tests and builds passed.' }}
+            See the [workflow run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+
+      # Any other draft was made by a person to stop the merge, so it stays a draft.
+      - name: Undo the draft and label of an earlier update that failed
+        if: steps.pr.outputs.pull-request-number && needs.update.outputs.failed == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.pr.outputs.pull-request-number }}
+        run: |
+          if gh pr view "$PR" --json labels --jq '.labels[].name' | grep -x needs-fix; then
+            gh pr ready "$PR"
+            gh pr edit "$PR" --remove-label needs-fix
+          fi
+
+  # Claude only reads files and release notes. It can't run commands or edit anything.
+  review:
+    needs: open-pr
+    if: needs.open-pr.outputs.pr
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get the review instructions and script from this workflow's repo
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .deplift
+
+      - name: Get the results and logs of the update job
+        uses: actions/download-artifact@v8
+        with:
+          name: update
+          path: ${{ runner.temp }}/update
+
+      # The new packages could have added other files, such as a CLAUDE.md with instructions.
+      - name: Give Claude only the results and logs
+        run: mkdir .deplift/update && cp "$RUNNER_TEMP"/update/{results.json,*.log} .deplift/update
+
+      # The PR is always a single commit, so fetching it and the one before it is enough.
+      - name: Save the PR's changes for Claude to read
+        env:
+          COMMIT: ${{ needs.open-pr.outputs.commit }}
+        run: |
+          git fetch --depth=2 origin "$COMMIT"
+          git diff "$COMMIT~" "$COMMIT" -- . ':(exclude,glob)**/package-lock.json' > .deplift/changes.diff
+          node .deplift/review/lockfile-changes.mjs "$COMMIT~" "$COMMIT" > .deplift/lockfile-changes.md
+
+      # Not anthropics/claude-code-action, because a Claude plan's API credits don't cover it.
+      - name: Review with Claude
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          npx --yes @anthropic-ai/claude-code@latest \
+            -p "Review a dependency update by following .deplift/review/instructions.md" \
+            --model claude-opus-5-6 \
+            --permission-mode default \
+            --allowedTools "WebFetch(domain:github.com),WebFetch(domain:raw.githubusercontent.com),WebFetch(domain:registry.npmjs.org),WebFetch(domain:unpkg.com)" \
+            --disallowedTools "Bash,Edit,Write,NotebookEdit,Read(.git/**)" \
+            --output-format json \
+            --json-schema '{"type":"object","properties":{"merge":{"type":"boolean"},"comment":{"type":"string"}},"required":["merge","comment"]}' \
+            > .deplift/review.json || { jq -r .result .deplift/review.json; exit 1; }
+
+      - name: Comment on the PR, and fail unless Claude approved it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.open-pr.outputs.pr }}
+        run: |
+          jq -er .structured_output.comment .deplift/review.json > comment.md
+          echo $'\n*Reviewed by Claude*' >> comment.md
+          gh pr comment "$PR" --body-file comment.md
+          jq -e '.structured_output.merge == true' .deplift/review.json
+
+  merge:
+    needs: [update, open-pr, review]
+    if: needs.update.outputs.failed == 'false' # whatever Claude answered
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Merge, unless the PR is a draft or has changed since it was opened
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.open-pr.outputs.pr }}
+          COMMIT: ${{ needs.open-pr.outputs.commit }}
+        run: gh pr merge "$PR" --squash --match-head-commit "$COMMIT"
+
+  # GitHub doesn't start CI, or the deploy that follows it, for merges made by a workflow.
+  deploy:
+    needs: merge
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: write
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run CI on the merged code
+        run: |
+          url=$(gh workflow run ci.yml --ref "$GITHUB_REF_NAME")
+          gh run watch "${url##*/}" --exit-status --interval 30
+
+      - name: Deploy the website
+        if: hashFiles('website/package-lock.json')
+        run: gh workflow run gh-pages.yml --ref "$GITHUB_REF_NAME"
