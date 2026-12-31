@@ -1,8 +1,15 @@
-# Deplift Action
+# Shared Workflows
 
-A reusable workflow that updates the dependencies in my GitHub repos with [deplift](https://github.com/szhsin/deplift), then reviews and merges the update.
+Reusable workflows for my GitHub repos:
 
-## Jobs
+- [Dependency update](#dependency-update)
+- [GitHub Pages deploy](#github-pages-deploy)
+
+## Dependency update
+
+`deplift.yml` updates the dependencies with [deplift](https://github.com/szhsin/deplift), then reviews and merges the update.
+
+### Jobs
 
 1. **update**: updates the dependencies, runs the tests, builds the library and website, and checks that a clean install works, including in `example` or `examples`
 2. **open-pr**: opens a PR, as a draft if any of that failed
@@ -14,7 +21,7 @@ The PR is merged only if everything passed and Claude approved it. Otherwise it 
 
 Before the merge, only **update** runs the new packages. It has no secrets and can't write to the repo. It can still write to the repo's Actions cache, so workflows that deploy or publish shouldn't restore a cache.
 
-## Usage
+### Usage
 
 ```yaml
 name: Dependency update (deplift)
@@ -26,7 +33,7 @@ on:
 
 jobs:
   deplift:
-    uses: szhsin/deplift-action/.github/workflows/deplift.yml@v2
+    uses: szhsin/shared-workflows/.github/workflows/deplift.yml@v2
     permissions:
       contents: write
       pull-requests: write
@@ -42,16 +49,57 @@ The repo needs:
   - `ANTHROPIC_API_KEY`: a key from the [Claude Console](https://platform.claude.com), which uses API credits
   - `CLAUDE_CODE_OAUTH_TOKEN`: created with `claude setup-token`, which uses the Claude plan's own usage
 - `workflow_dispatch` as a trigger in `ci.yml`
-- a `gh-pages.yml` workflow with a `workflow_dispatch` trigger, if it has a website
+- a `gh-pages.yml` workflow with a `workflow_dispatch` trigger, if it has a website (see [GitHub Pages deploy](#github-pages-deploy))
 
 The website is expected in `./website`. If it's somewhere else, set `website-path`, such as `.` when the whole repo is the website:
 
 ```yaml
-    uses: szhsin/shared-workflows/.github/workflows/deplift.yml@v2
-    with:
-      website-path: .
+uses: szhsin/shared-workflows/.github/workflows/deplift.yml@v2
+with:
+  website-path: .
 ```
 
-## v1
+### v1
 
-`szhsin/deplift-action@v1` is an action that only updates the dependencies and opens a PR.
+`szhsin/shared-workflows@v1` is an action that only updates the dependencies and opens a PR.
+
+## GitHub Pages deploy
+
+`gh-pages.yml` builds a repo's website and deploys it to GitHub Pages. After CI, it only runs if CI passed, and it deploys the commit that CI tested.
+
+Only the **build** job runs the website's packages, and it can't write to the repo or to Pages.
+
+### Usage
+
+```yaml
+name: Deploy to GitHub Pages
+
+on:
+  workflow_dispatch:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [master]
+
+jobs:
+  gh-pages:
+    uses: szhsin/shared-workflows/.github/workflows/gh-pages.yml@v2
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    with:
+      output-path: build
+```
+
+| Input          | Default     | Description                                                           |
+| -------------- | ----------- | --------------------------------------------------------------------- |
+| `output-path`  | required    | Folder the build writes the site to, inside `website-path`            |
+| `website-path` | `./website` | Folder of the website, such as `.` when the whole repo is the website |
+
+The repo needs:
+
+- "GitHub Actions" as the source in Settings → Pages
+- no `concurrency` block of its own in `gh-pages.yml`: this workflow already runs one deploy at a time, and GitHub cancels the run as a deadlock if both use the same group
+- the site's base path, such as `/react-accordion/`, set in the website's own config
+- an `npm run build` script in the website that does everything else the site needs, such as setting a version number

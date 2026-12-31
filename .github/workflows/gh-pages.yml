@@ -1,0 +1,78 @@
+name: Deploy to GitHub Pages
+
+# Reusable workflow: builds a repo's website and deploys it to GitHub Pages.
+
+on:
+  workflow_call:
+    inputs:
+      website-path:
+        description: "Folder of the website to build."
+        type: string
+        default: ./website
+      output-path:
+        description: "Folder the build writes the site to, inside website-path."
+        type: string
+        required: true
+
+# Applies to the repo that calls this workflow. Callers must not use the same group themselves,
+# because GitHub would cancel the run as a deadlock.
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+  queue: max # or a run that skips itself after a failed CI could cancel a waiting deploy
+
+jobs:
+  # Runs the installed packages, so it can only read the repo
+  build:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+        with:
+          # After CI, deploy the commit that CI tested
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          # Workflows that run new, unreviewed packages can write to the cache.
+          package-manager-cache: false
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Install website dependencies
+        if: inputs.website-path != '.'
+        working-directory: ${{ inputs.website-path }}
+        run: npm ci
+
+      - name: Build website
+        working-directory: ${{ inputs.website-path }}
+        run: npm run build
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: ${{ inputs.website-path }}/${{ inputs.output-path }}
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
