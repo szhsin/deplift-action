@@ -5,6 +5,11 @@ name: Dependency update (deplift)
 
 on:
   workflow_call:
+    inputs:
+      website-path:
+        description: "Folder of the website to build and deploy. Skipped if it has no package-lock.json."
+        type: string
+        default: ./website
     # Claude needs one of these. If both are set, it uses the API key.
     secrets:
       ANTHROPIC_API_KEY:
@@ -74,9 +79,9 @@ jobs:
 
       - name: Build the website
         id: website
-        if: hashFiles('website/package-lock.json')
+        if: hashFiles(format('{0}/package-lock.json', inputs.website-path))
         continue-on-error: true
-        working-directory: website
+        working-directory: ${{ inputs.website-path }}
         run: (npm ci && npm run build) 2>&1 | tee "$RUNNER_TEMP/website.log"
 
       - name: Save the result of each step
@@ -242,5 +247,5 @@ jobs:
           gh run watch "${url##*/}" --exit-status --interval 30
 
       - name: Deploy the website
-        if: hashFiles('website/package-lock.json')
+        if: hashFiles(format('{0}/package-lock.json', inputs.website-path))
         run: gh workflow run gh-pages.yml --ref "$GITHUB_REF_NAME"

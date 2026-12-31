@@ -42,7 +42,15 @@ The repo needs:
   - `ANTHROPIC_API_KEY`: a key from the [Claude Console](https://platform.claude.com), which uses API credits
   - `CLAUDE_CODE_OAUTH_TOKEN`: created with `claude setup-token`, which uses the Claude plan's own usage
 - `workflow_dispatch` as a trigger in `ci.yml`
-- a `gh-pages.yml` workflow with a `workflow_dispatch` trigger, if it has a `website` folder
+- a `gh-pages.yml` workflow with a `workflow_dispatch` trigger, if it has a website
+
+The website is expected in `./website`. If it's somewhere else, set `website-path`, such as `.` when the whole repo is the website:
+
+```yaml
+    uses: szhsin/deplift-action/.github/workflows/deplift.yml@v2
+    with:
+      website-path: .
+```
 
 ## v1
 
