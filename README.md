@@ -1,6 +1,6 @@
-# Deplift Action
+# Shared Workflows
 
-A reusable workflow that updates the dependencies in my GitHub repos with [deplift](https://github.com/szhsin/deplift), then reviews and merges the update.
+Reusable workflows for my GitHub repos. `deplift.yml` updates the dependencies with [deplift](https://github.com/szhsin/deplift), then reviews and merges the update.
 
 ## Jobs
 
@@ -26,7 +26,7 @@ on:
 
 jobs:
   deplift:
-    uses: szhsin/deplift-action/.github/workflows/deplift.yml@v2
+    uses: szhsin/shared-workflows/.github/workflows/deplift.yml@v2
     permissions:
       contents: write
       pull-requests: write
@@ -46,4 +46,4 @@ The repo needs:
 
 ## v1
 
-`szhsin/deplift-action@v1` is an action that only updates the dependencies and opens a PR.
+`szhsin/shared-workflows@v1` is an action that only updates the dependencies and opens a PR.
