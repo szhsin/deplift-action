@@ -54,6 +54,12 @@ GitHub. `https://unpkg.com/<name>@<version>/?meta` lists them, and
 `https://unpkg.com/<name>@<version>/<file>` shows one. Start with `package.json` and any install
 script.
 
+## Apps
+
+If the root `package.json` has `"private": true`, this repo is an app, not a library published to
+npm. Its build output isn't committed, so it isn't in the diff. Skip the checks on build output in
+"When to hold".
+
 ## When to hold
 
 Set `merge` to `false` if any of these is true:
