@@ -56,6 +56,24 @@ jobs:
         working-directory: ${{ inputs.website-path }}
         run: npm run build
 
+      # After the build, so that these files are not part of it
+      - name: Get the site check from this workflow's repo
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .shared-workflows
+          persist-credentials: false
+
+      # A site can build fine and still be broken in the browser
+      - name: Check the site in Chrome
+        working-directory: .shared-workflows/pages
+        env:
+          SITE: ${{ github.workspace }}/${{ inputs.website-path }}/${{ inputs.output-path }}
+        run: |
+          npm install --prefix . --no-save --ignore-scripts playwright-core@1.66.1
+          node check-site.mjs "$SITE" "/${GITHUB_REPOSITORY#*/}"
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
         with:

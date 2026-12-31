@@ -67,6 +67,8 @@ with:
 
 `gh-pages.yml` builds a repo's website and deploys it to GitHub Pages. After CI, it only runs if CI passed, and it deploys the commit that CI tested.
 
+Before deploying, it opens every page of the built site in Chrome. If a page has JavaScript errors or is missing files, the run fails and the live site stays as it is.
+
 Only the **build** job runs the website's packages, and it can't write to the repo or to Pages.
 
 ### Usage
@@ -101,5 +103,5 @@ The repo needs:
 
 - "GitHub Actions" as the source in Settings → Pages
 - no `concurrency` block of its own in `gh-pages.yml`: this workflow already runs one deploy at a time, and GitHub cancels the run as a deadlock if both use the same group
-- the site's base path, such as `/react-accordion/`, set in the website's own config
+- the site's base path, such as `/react-accordion/`, set in the website's own config. It must be the repo's name, because the check opens the site there.
 - an `npm run build` script in the website that does everything else the site needs, such as setting a version number
