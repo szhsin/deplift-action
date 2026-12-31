@@ -100,5 +100,6 @@ jobs:
 The repo needs:
 
 - "GitHub Actions" as the source in Settings → Pages
+- no `concurrency` block of its own in `gh-pages.yml`: this workflow already runs one deploy at a time, and GitHub cancels the run as a deadlock if both use the same group
 - the site's base path, such as `/react-accordion/`, set in the website's own config
 - an `npm run build` script in the website that does everything else the site needs, such as setting a version number

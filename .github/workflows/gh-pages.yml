@@ -14,10 +14,12 @@ on:
         type: string
         required: true
 
-# Applies to the repo that calls this workflow, so callers don't need their own.
+# Applies to the repo that calls this workflow. Callers must not use the same group themselves,
+# because GitHub would cancel the run as a deadlock.
 concurrency:
   group: github-pages
   cancel-in-progress: false
+  queue: max # or a run that skips itself after a failed CI could cancel a waiting deploy
 
 jobs:
   # Runs the installed packages, so it can only read the repo
