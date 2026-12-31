@@ -47,7 +47,7 @@ The repo needs:
 The website is expected in `./website`. If it's somewhere else, set `website-path`, such as `.` when the whole repo is the website:
 
 ```yaml
-    uses: szhsin/deplift-action/.github/workflows/deplift.yml@v2
+    uses: szhsin/shared-workflows/.github/workflows/deplift.yml@v2
     with:
       website-path: .
 ```
