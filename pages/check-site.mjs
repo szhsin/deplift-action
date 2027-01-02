@@ -2,51 +2,76 @@
 // Usage: node check-site.mjs <site folder> <base path, such as /react-menu>
 
 import { createServer } from "node:http";
-import { readdir, readFile } from "node:fs/promises";
-import { extname, join } from "node:path";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { extname, join, relative } from "node:path";
 import { chromium } from "playwright-core";
 
 const [folder, basePath] = process.argv.slice(2);
 
 const contentTypes = {
-  ".css": "text/css",
-  ".html": "text/html",
-  ".js": "text/javascript",
-  ".json": "application/json",
-  ".mjs": "text/javascript",
+  ".css": "text/css; charset=utf-8",
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".svg": "image/svg+xml",
   ".wasm": "application/wasm",
 };
 
-// Finds files like GitHub Pages does: /docs is docs.html and /docs/ is docs/index.html
-const server = createServer(async (request, response) => {
-  const { pathname } = new URL(request.url, "http://localhost");
-  try {
-    if (!pathname.startsWith(`${basePath}/`))
-      throw new Error("Outside the site");
-    let file = decodeURIComponent(pathname.slice(basePath.length));
-    if (file.endsWith("/")) file += "index.html";
-    const content = await readFile(join(folder, file)).catch(() => {
-      file += ".html";
-      return readFile(join(folder, file));
-    });
+const isFile = (file) =>
+  stat(join(folder, file)).then(
+    (stats) => stats.isFile(),
+    () => false,
+  );
+
+// Answers like GitHub Pages does: /docs is docs.html, or redirects to /docs/ if that has an index.html
+async function respond(request, response) {
+  const { pathname, search } = new URL(request.url, "http://localhost");
+  if (!`${pathname}/`.startsWith(`${basePath}/`))
+    return response.writeHead(404).end();
+
+  const path = decodeURIComponent(pathname.slice(basePath.length));
+  const names = path.endsWith("/")
+    ? [`${path}index.html`]
+    : [path, `${path}.html`];
+  for (const name of names) {
+    if (!(await isFile(name))) continue;
     response.setHeader(
       "Content-Type",
-      contentTypes[extname(file)] ?? "application/octet-stream",
+      contentTypes[extname(name)] ?? "application/octet-stream",
     );
-    response.end(content);
-  } catch {
-    response.writeHead(404).end();
+    return response.end(await readFile(join(folder, name)));
   }
-});
+  if (!path.endsWith("/") && (await isFile(`${path}/index.html`)))
+    return response.writeHead(301, { Location: `${pathname}/${search}` }).end();
+  response.writeHead(404).end();
+}
+
+const server = createServer((request, response) =>
+  respond(request, response).catch(() => response.writeHead(400).end()),
+);
 await new Promise((resolve) => server.listen(0, "localhost", resolve));
 const origin = `http://localhost:${server.address().port}`;
 
 const browser = await chromium.launch({ channel: "chrome" });
+const context = await browser.newContext();
+
+// Keeps other sites out of the check, so that a problem there can't fail it. Their files don't load,
+// and calls to their APIs never get an answer, because pages often log an error if a call fails.
+await context.route(
+  (url) => url.protocol.startsWith("http") && url.origin !== origin,
+  async (route) => {
+    const isApiCall = ["fetch", "xhr", "eventsource"].includes(
+      route.request().resourceType(),
+    );
+    if (!isApiCall) await route.abort();
+  },
+);
 
 async function checkPage(path) {
   const errors = new Set();
-  const page = await browser.newPage();
+  const page = await context.newPage();
+  page.on("crash", () => errors.add("The page crashed"));
   page.on("pageerror", (error) => errors.add(String(error)));
   page.on("console", (message) => {
     // Files that fail to load are checked below, but only the site's own
@@ -65,10 +90,12 @@ async function checkPage(path) {
 
   try {
     await page.goto(origin + path);
-    // Gives the page time to start. A site that never stops loading isn't an error.
+    // Gives the page time to start. A page that is still waiting for something isn't an error.
     await page
-      .waitForLoadState("networkidle", { timeout: 10_000 })
-      .catch(() => {});
+      .waitForLoadState("networkidle", { timeout: 5_000 })
+      .catch((error) => {
+        if (error.name !== "TimeoutError") throw error;
+      });
   } catch (error) {
     errors.add(String(error));
   }
@@ -76,13 +103,17 @@ async function checkPage(path) {
   return [...errors];
 }
 
-const files = await readdir(folder, { recursive: true });
-const paths = files
-  .filter((file) => file.endsWith(".html"))
+const entries = await readdir(folder, { recursive: true, withFileTypes: true });
+const paths = entries
+  .filter((entry) => entry.isFile() && entry.name.endsWith(".html"))
+  .map((entry) => relative(folder, join(entry.parentPath, entry.name)))
   .map((file) =>
     file.replace(/(^|\/)index\.html$/, "$1").replace(/\.html$/, ""),
   )
-  .map((file) => encodeURI(`${basePath}/${file}`))
+  .map(
+    (file) =>
+      `${basePath}/${file.split("/").map(encodeURIComponent).join("/")}`,
+  )
   .sort();
 
 let failed = 0;
