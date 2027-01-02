@@ -70,7 +70,8 @@ async function checkPage(path) {
   const errors = new Set();
   // Each page gets its own session, so a service worker of one page can't answer for another
   const page = await browser.newPage();
-  await page.route(isOtherSite, keepOut);
+  // For the whole session, because the page alone doesn't include what its service worker requests
+  await page.context().route(isOtherSite, keepOut);
   let loads = 0;
   page.on("load", () => loads++);
   page.on("crash", () => errors.add("The page crashed"));

@@ -248,4 +248,7 @@ jobs:
 
       - name: Deploy the website
         if: hashFiles(format('{0}/package-lock.json', inputs.website-path))
-        run: gh workflow run gh-pages.yml --ref "$GITHUB_REF_NAME"
+        # Waits for the result, because GitHub tells nobody if a deploy started by a workflow fails
+        run: |
+          url=$(gh workflow run gh-pages.yml --ref "$GITHUB_REF_NAME")
+          gh run watch "${url##*/}" --exit-status --interval 15
