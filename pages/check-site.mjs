@@ -59,8 +59,10 @@ const browser = await chromium.launch({ channel: "chrome" });
 // and calls to their APIs never get an answer, because pages often log an error if a call fails.
 const isOtherSite = (url) =>
   url.protocol.startsWith("http") && url.origin !== origin;
+const blockedScripts = new Set();
 async function keepOut(route) {
   const type = route.request().resourceType();
+  if (type === "script") blockedScripts.add(route.request().url());
   if (!["fetch", "xhr", "eventsource"].includes(type)) await route.abort();
 }
 
@@ -69,6 +71,8 @@ async function checkPage(path) {
   // Each page gets its own session, so a service worker of one page can't answer for another
   const page = await browser.newPage();
   await page.route(isOtherSite, keepOut);
+  let loads = 0;
+  page.on("load", () => loads++);
   page.on("crash", () => errors.add("The page crashed"));
   page.on("pageerror", (error) => errors.add(String(error)));
   page.on("console", (message) => {
@@ -88,12 +92,15 @@ async function checkPage(path) {
 
   try {
     await page.goto(origin + path);
-    // Gives the page time to start. A page that is still waiting for something isn't an error.
+    // Waits for the page's requests. A page that is still waiting for something isn't an error.
     await page
       .waitForLoadState("networkidle", { timeout: 5_000 })
       .catch((error) => {
         if (error.name !== "TimeoutError") throw error;
       });
+    // Gives the page time to start, which can take longer than its requests
+    await page.waitForTimeout(2_000);
+    if (loads > 3) errors.add("The page keeps reloading");
     // Any answer will do. A frozen page gives none.
     await page
       .locator("html")
@@ -136,6 +143,10 @@ await Promise.all([checkNext(), checkNext(), checkNext(), checkNext()]);
 await browser.close();
 server.close();
 
+for (const url of blockedScripts)
+  console.log(
+    `::warning::Not loaded, so code that needs it wasn't checked: ${url}`,
+  );
 if (!paths.length) console.log(`::error::No pages found in ${folder}`);
 console.log(`${paths.length - failed} of ${paths.length} pages passed`);
 process.exitCode = failed || !paths.length ? 1 : 0;
