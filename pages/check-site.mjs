@@ -54,23 +54,21 @@ await new Promise((resolve) => server.listen(0, "localhost", resolve));
 const origin = `http://localhost:${server.address().port}`;
 
 const browser = await chromium.launch({ channel: "chrome" });
-const context = await browser.newContext();
 
 // Keeps other sites out of the check, so that a problem there can't fail it. Their files don't load,
 // and calls to their APIs never get an answer, because pages often log an error if a call fails.
-await context.route(
-  (url) => url.protocol.startsWith("http") && url.origin !== origin,
-  async (route) => {
-    const isApiCall = ["fetch", "xhr", "eventsource"].includes(
-      route.request().resourceType(),
-    );
-    if (!isApiCall) await route.abort();
-  },
-);
+const isOtherSite = (url) =>
+  url.protocol.startsWith("http") && url.origin !== origin;
+async function keepOut(route) {
+  const type = route.request().resourceType();
+  if (!["fetch", "xhr", "eventsource"].includes(type)) await route.abort();
+}
 
 async function checkPage(path) {
   const errors = new Set();
-  const page = await context.newPage();
+  // Each page gets its own session, so a service worker of one page can't answer for another
+  const page = await browser.newPage();
+  await page.route(isOtherSite, keepOut);
   page.on("crash", () => errors.add("The page crashed"));
   page.on("pageerror", (error) => errors.add(String(error)));
   page.on("console", (message) => {
@@ -96,6 +94,11 @@ async function checkPage(path) {
       .catch((error) => {
         if (error.name !== "TimeoutError") throw error;
       });
+    // Any answer will do. A frozen page gives none.
+    await page
+      .locator("html")
+      .waitFor({ state: "attached", timeout: 5_000 })
+      .catch(() => errors.add("The page doesn't respond"));
   } catch (error) {
     errors.add(String(error));
   }
